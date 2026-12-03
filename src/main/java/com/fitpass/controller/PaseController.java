@@ -50,32 +50,6 @@ public class PaseController {
         }
     }
 
-    // REGISTRAR SALIDA
-    @PostMapping("/checkout/{usuarioId}")
-    public ResponseEntity<ApiResponse<Pase>> realizarCheckOut(
-            @PathVariable Long usuarioId) {
-
-        try {
-            Pase pase = paseService.registrarCheckOut(usuarioId);
-
-            return ResponseEntity.ok(
-                    new ApiResponse<>(
-                            true,
-                            "Check-Out realizado exitosamente en FitPass. ¡Hasta luego!",
-                            pase
-                    )
-            );
-
-        } catch (RuntimeException e) {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
-                    .body(new ApiResponse<>(
-                            false,
-                            e.getMessage(),
-                            null
-                    ));
-        }
-    }
-
     // CONSULTAR ESTADO DEL QR
     @GetMapping("/estado-qr/{usuarioId}")
     public ResponseEntity<ApiResponse<Map<String, Object>>> obtenerEstadoQr(
@@ -103,7 +77,7 @@ public class PaseController {
         }
     }
 
-    // ESCANEAR QR
+    // ESCANEAR QR (ENTRADA Y SALIDA)
     @PostMapping("/escanear")
     public ResponseEntity<ApiResponse<Pase>> escanearQr(
             @RequestBody Map<String, Object> body) {
