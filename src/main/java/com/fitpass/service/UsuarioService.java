@@ -1,17 +1,21 @@
 package com.fitpass.service;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fitpass.dto.LoginRequest;
 import com.fitpass.dto.RegisterRequest;
 import com.fitpass.dto.UsuarioResponse;
 import com.fitpass.entity.Usuario;
 import com.fitpass.repository.UsuarioRepository;
 import com.fitpass.security.JwtService;
-import jakarta.mail.internet.MimeMessage;
-import org.springframework.mail.javamail.JavaMailSender;
-import org.springframework.mail.javamail.MimeMessageHelper;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -24,8 +28,15 @@ public class UsuarioService {
 
     private final UsuarioRepository usuarioRepository;
     private final PasswordEncoder passwordEncoder;
-    private final JavaMailSender mailSender;
     private final JwtService jwtService;
+    private final ObjectMapper objectMapper;
+    private final HttpClient httpClient;
+
+    @Value("${BREVO_API_KEY:}")
+    private String brevoApiKey;
+
+    @Value("${BREVO_SENDER_EMAIL:fitpass.oficial@gmail.com}")
+    private String brevoSenderEmail;
 
     private static class CodigoOtpInfo {
         final String codigo;
@@ -44,13 +55,16 @@ public class UsuarioService {
     public UsuarioService(
             UsuarioRepository usuarioRepository,
             PasswordEncoder passwordEncoder,
-            JavaMailSender mailSender,
-            JwtService jwtService
+            JwtService jwtService,
+            ObjectMapper objectMapper
     ) {
         this.usuarioRepository = usuarioRepository;
         this.passwordEncoder = passwordEncoder;
-        this.mailSender = mailSender;
         this.jwtService = jwtService;
+        this.objectMapper = objectMapper;
+        this.httpClient = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(10))
+                .build();
     }
 
     public UsuarioResponse registrar(RegisterRequest request) {
@@ -115,38 +129,30 @@ public class UsuarioService {
         Usuario usuario = usuarioRepository.findByEmailIgnoreCase(emailLimpio)
                 .orElseThrow(() -> new IllegalArgumentException("El correo no está registrado en FitPass"));
 
+        if (brevoApiKey == null || brevoApiKey.isBlank()) {
+            throw new IllegalStateException("Falta configurar la variable de entorno BREVO_API_KEY");
+        }
+
         String codigo = String.format("%06d", new Random().nextInt(999999));
         long expiraEn15Min = System.currentTimeMillis() + (15 * 60 * 1000L);
         codigosRecuperacion.put(emailLimpio, new CodigoOtpInfo(codigo, expiraEn15Min));
-
-        // Respaldo visible en consola y en Deploy Logs de Railway
-        System.out.println("CÓDIGO DE RECUPERACIÓN FITPASS [" + emailLimpio + "]: " + codigo);
 
         String nombreUsuario = (usuario.getNombre() != null && !usuario.getNombre().isBlank())
                 ? usuario.getNombre().trim()
                 : "Usuario";
 
-        try {
-            MimeMessage mimeMessage = mailSender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(mimeMessage, true, "UTF-8");
-
-            helper.setTo(emailLimpio);
-            helper.setFrom("FitPass <fitpass.oficial@gmail.com>");
-            helper.setReplyTo("fitpass.oficial@gmail.com");
-            helper.setSubject("Tu código de verificación de FitPass: " + codigo);
-
-            String plainText = """
+        String plainText = """
                 Hola %s,
 
                 Recibimos una solicitud para restablecer tu contraseña en FitPass.
                 Tu código de verificación es: %s
 
-                Este código es válido por 15 minutos. Si no solicitaste este cambio, ignora este correo.
+                Este código es válido por 15 minutos y tiene un máximo de 5 intentos. Si no solicitaste este cambio, ignora este correo.
 
                 Equipo FitPass
                 """.formatted(nombreUsuario, codigo);
 
-            String htmlContent = """
+        String htmlContent = """
                 <div style="background-color: #f4f5f7; padding: 32px 16px; font-family: Arial, Helvetica, sans-serif;">
                     <div style="max-width: 480px; margin: 0 auto; background-color: #ffffff; border-radius: 12px; padding: 32px; border: 1px solid #e5e7eb;">
                         <h2 style="color: #FF5722; margin: 0 0 4px 0; font-size: 24px;">FitPass</h2>
@@ -168,11 +174,36 @@ public class UsuarioService {
                 </div>
                 """.formatted(nombreUsuario, codigo);
 
-            helper.setText(plainText, htmlContent);
-            mailSender.send(mimeMessage);
+        try {
+            Map<String, Object> payload = Map.of(
+                    "sender", Map.of("name", "FitPass", "email", brevoSenderEmail.trim()),
+                    "to", List.of(Map.of("email", emailLimpio, "name", nombreUsuario)),
+                    "subject", "Tu código de verificación de FitPass: " + codigo,
+                    "textContent", plainText,
+                    "htmlContent", htmlContent
+            );
+
+            String jsonBody = objectMapper.writeValueAsString(payload);
+
+            HttpRequest request = HttpRequest.newBuilder()
+                    .uri(URI.create("https://api.brevo.com/v3/smtp/email"))
+                    .timeout(Duration.ofSeconds(10))
+                    .header("accept", "application/json")
+                    .header("content-type", "application/json")
+                    .header("api-key", brevoApiKey.trim())
+                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
+                    .build();
+
+            HttpResponse<String> response = httpClient.send(request, HttpResponse.BodyHandlers.ofString());
+
+            if (response.statusCode() < 200 || response.statusCode() >= 300) {
+                codigosRecuperacion.remove(emailLimpio);
+                throw new RuntimeException("Brevo rechazó el envío (" + response.statusCode() + "): " + response.body());
+            }
 
         } catch (Exception e) {
-            System.out.println("Aviso SMTP en nube (código guardado en memoria): " + e.getMessage());
+            codigosRecuperacion.remove(emailLimpio);
+            throw new RuntimeException("Error al enviar el correo de recuperación: " + e.getMessage(), e);
         }
     }
 
