@@ -6,17 +6,17 @@ import com.fitpass.dto.UsuarioResponse;
 import com.fitpass.entity.Usuario;
 import com.fitpass.repository.UsuarioRepository;
 import com.fitpass.security.JwtService;
-import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import java.util.HashMap;
+
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 @Service
@@ -27,7 +27,19 @@ public class UsuarioService {
     private final JavaMailSender mailSender;
     private final JwtService jwtService;
 
-    private final Map<String, String> codigosRecuperacion = new HashMap<>();
+    private static class CodigoOtpInfo {
+        final String codigo;
+        final long expiraEnMillis;
+        int intentosFallidos;
+
+        CodigoOtpInfo(String codigo, long expiraEnMillis) {
+            this.codigo = codigo;
+            this.expiraEnMillis = expiraEnMillis;
+            this.intentosFallidos = 0;
+        }
+    }
+
+    private final Map<String, CodigoOtpInfo> codigosRecuperacion = new ConcurrentHashMap<>();
 
     public UsuarioService(
             UsuarioRepository usuarioRepository,
@@ -52,7 +64,8 @@ public class UsuarioService {
         usuario.setNombre(request.getNombre());
         usuario.setEmail(emailLimpio);
         usuario.setPassword(passwordEncoder.encode(request.getPassword()));
-        usuario.setRol(request.getRol() != null ? request.getRol() : "SOCIO");
+        // Seguridad: todo registro público nace como SOCIO
+        usuario.setRol("SOCIO");
 
         Usuario guardado = usuarioRepository.save(usuario);
         return mapToResponseConToken(guardado);
@@ -99,66 +112,100 @@ public class UsuarioService {
     public void enviarCodigoRecuperacion(String email) {
         String emailLimpio = email != null ? email.trim().toLowerCase() : "";
 
-        if (!usuarioRepository.existsByEmailIgnoreCase(emailLimpio)) {
-            throw new IllegalArgumentException("El correo no está registrado en FitPass");
-        }
+        Usuario usuario = usuarioRepository.findByEmailIgnoreCase(emailLimpio)
+                .orElseThrow(() -> new IllegalArgumentException("El correo no está registrado en FitPass"));
 
         String codigo = String.format("%06d", new Random().nextInt(999999));
-        codigosRecuperacion.put(emailLimpio, codigo);
+        long expiraEn15Min = System.currentTimeMillis() + (15 * 60 * 1000L);
+        codigosRecuperacion.put(emailLimpio, new CodigoOtpInfo(codigo, expiraEn15Min));
+
+        // Respaldo visible en consola y en Deploy Logs de Railway
+        System.out.println("CÓDIGO DE RECUPERACIÓN FITPASS [" + emailLimpio + "]: " + codigo);
+
+        String nombreUsuario = (usuario.getNombre() != null && !usuario.getNombre().isBlank())
+                ? usuario.getNombre().trim()
+                : "Usuario";
 
         try {
             MimeMessage mimeMessage = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(mimeMessage, true, "UTF-8");
 
             helper.setTo(emailLimpio);
-            helper.setFrom("FitPass Soporte <fitpass.oficial@gmail.com>");
-            helper.setSubject("Código de Recuperación - FitPass");
+            helper.setFrom("FitPass <fitpass.oficial@gmail.com>");
+            helper.setReplyTo("fitpass.oficial@gmail.com");
+            helper.setSubject("Tu código de verificación de FitPass: " + codigo);
+
+            String plainText = """
+                Hola %s,
+
+                Recibimos una solicitud para restablecer tu contraseña en FitPass.
+                Tu código de verificación es: %s
+
+                Este código es válido por 15 minutos. Si no solicitaste este cambio, ignora este correo.
+
+                Equipo FitPass
+                """.formatted(nombreUsuario, codigo);
 
             String htmlContent = """
-                <div style="background-color: #121212; padding: 40px 0; font-family: Arial, sans-serif; text-align: center;">
-                    <div style="max-width: 480px; margin: 0 auto; background-color: #1a1a1a; border-radius: 16px; padding: 40px; border: 1px solid #2c2c2c; box-shadow: 0 4px 15px rgba(0,0,0,0.5);">
-                        
-                        <h1 style="color: #FF5722; font-size: 28px; margin-bottom: 8px; font-weight: bold;">FitPass</h1>
-                        <p style="color: #888888; font-size: 14px; margin-top: 0; margin-bottom: 30px;">Acceso a Gimnasios</p>
-                        
-                        <h3 style="color: #ffffff; font-size: 18px; margin-bottom: 15px;">Hola</h3>
-                        
-                        <p style="color: #cccccc; font-size: 14px; line-height: 1.6; margin-bottom: 30px;">
-                            Recibimos una solicitud para restablecer tu acceso. Introduce este código de seguridad de 6 dígitos dentro de la aplicación:
+                <div style="background-color: #f4f5f7; padding: 32px 16px; font-family: Arial, Helvetica, sans-serif;">
+                    <div style="max-width: 480px; margin: 0 auto; background-color: #ffffff; border-radius: 12px; padding: 32px; border: 1px solid #e5e7eb;">
+                        <h2 style="color: #FF5722; margin: 0 0 4px 0; font-size: 24px;">FitPass</h2>
+                        <p style="color: #6b7280; font-size: 13px; margin: 0 0 24px 0;">Acceso a Gimnasios</p>
+
+                        <p style="color: #111827; font-size: 16px; margin: 0 0 12px 0;">Hola <strong>%s</strong>,</p>
+                        <p style="color: #374151; font-size: 14px; line-height: 1.6; margin: 0 0 24px 0;">
+                            Recibimos una solicitud para restablecer la contraseña de tu cuenta. Usa el siguiente código de verificación en la aplicación:
                         </p>
-                        
-                        <div style="background-color: #121212; border: 2px dashed #FF5722; border-radius: 12px; padding: 20px; margin-bottom: 30px;">
-                            <span style="color: #FF5722; font-size: 36px; font-weight: bold; letter-spacing: 6px;">%s</span>
+
+                        <div style="background-color: #fff7ed; border: 1px solid #fdba74; border-radius: 10px; padding: 18px; text-align: center; margin-bottom: 24px;">
+                            <span style="color: #ea580c; font-size: 32px; font-weight: bold; letter-spacing: 6px;">%s</span>
                         </div>
-                        
-                        <p style="color: #777777; font-size: 12px; line-height: 1.5;">
-                            Este código expirará automáticamente en 15 minutos. Si no solicitaste este cambio, puedes ignorar este mensaje.
+
+                        <p style="color: #6b7280; font-size: 12px; line-height: 1.5; margin: 0;">
+                            Este código caduca en 15 minutos y tiene un máximo de 5 intentos. Si no solicitaste este cambio, puedes ignorar este mensaje de forma segura.
                         </p>
-                        
                     </div>
                 </div>
-                """.formatted(codigo);
+                """.formatted(nombreUsuario, codigo);
 
-            helper.setText(htmlContent, true);
+            helper.setText(plainText, htmlContent);
             mailSender.send(mimeMessage);
 
-        } catch (MessagingException e) {
-            throw new RuntimeException("Error al enviar el correo HTML de recuperación", e);
+        } catch (Exception e) {
+            System.out.println("Aviso SMTP en nube (código guardado en memoria): " + e.getMessage());
         }
     }
 
     public void restablecerContrasena(String email, String codigoIngresado, String nuevaPassword) {
         String emailLimpio = email != null ? email.trim().toLowerCase() : "";
-        String codigoGuardado = codigosRecuperacion.get(emailLimpio);
+        CodigoOtpInfo info = codigosRecuperacion.get(emailLimpio);
 
-        if (codigoGuardado == null || !codigoGuardado.equals(codigoIngresado)) {
-            throw new IllegalArgumentException("Código de verificación incorrecto o expirado");
+        if (info == null) {
+            throw new IllegalArgumentException("No hay una solicitud de recuperación activa para este correo");
+        }
+
+        if (System.currentTimeMillis() > info.expiraEnMillis) {
+            codigosRecuperacion.remove(emailLimpio);
+            throw new IllegalArgumentException("El código de verificación ha expirado. Solicita uno nuevo");
+        }
+
+        if (!info.codigo.equals(codigoIngresado)) {
+            info.intentosFallidos++;
+            if (info.intentosFallidos >= 5) {
+                codigosRecuperacion.remove(emailLimpio);
+                throw new IllegalArgumentException("Demasiados intentos fallidos. Solicita un código nuevo");
+            }
+            throw new IllegalArgumentException("Código de verificación incorrecto");
+        }
+
+        if (nuevaPassword == null || nuevaPassword.trim().length() < 6) {
+            throw new IllegalArgumentException("La nueva contraseña debe tener al menos 6 caracteres");
         }
 
         Usuario usuario = usuarioRepository.findByEmailIgnoreCase(emailLimpio)
                 .orElseThrow(() -> new RuntimeException("Usuario no encontrado"));
 
-        usuario.setPassword(passwordEncoder.encode(nuevaPassword));
+        usuario.setPassword(passwordEncoder.encode(nuevaPassword.trim()));
         usuarioRepository.save(usuario);
 
         codigosRecuperacion.remove(emailLimpio);
