@@ -207,8 +207,10 @@ public class UsuarioService {
         }
     }
 
-    public void restablecerContrasena(String email, String codigoIngresado, String nuevaPassword) {
+    public void verificarCodigoRecuperacion(String email, String codigoIngresado) {
         String emailLimpio = email != null ? email.trim().toLowerCase() : "";
+        String codigoLimpio = codigoIngresado != null ? codigoIngresado.trim() : "";
+
         CodigoOtpInfo info = codigosRecuperacion.get(emailLimpio);
 
         if (info == null) {
@@ -220,7 +222,31 @@ public class UsuarioService {
             throw new IllegalArgumentException("El código de verificación ha expirado. Solicita uno nuevo");
         }
 
-        if (!info.codigo.equals(codigoIngresado)) {
+        if (!info.codigo.equals(codigoLimpio)) {
+            info.intentosFallidos++;
+            if (info.intentosFallidos >= 5) {
+                codigosRecuperacion.remove(emailLimpio);
+                throw new IllegalArgumentException("Demasiados intentos fallidos. Solicita un código nuevo");
+            }
+            throw new IllegalArgumentException("Código de verificación incorrecto");
+        }
+    }
+
+    public void restablecerContrasena(String email, String codigoIngresado, String nuevaPassword) {
+        String emailLimpio = email != null ? email.trim().toLowerCase() : "";
+        String codigoLimpio = codigoIngresado != null ? codigoIngresado.trim() : "";
+        CodigoOtpInfo info = codigosRecuperacion.get(emailLimpio);
+
+        if (info == null) {
+            throw new IllegalArgumentException("No hay una solicitud de recuperación activa para este correo");
+        }
+
+        if (System.currentTimeMillis() > info.expiraEnMillis) {
+            codigosRecuperacion.remove(emailLimpio);
+            throw new IllegalArgumentException("El código de verificación ha expirado. Solicita uno nuevo");
+        }
+
+        if (!info.codigo.equals(codigoLimpio)) {
             info.intentosFallidos++;
             if (info.intentosFallidos >= 5) {
                 codigosRecuperacion.remove(emailLimpio);

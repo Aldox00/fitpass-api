@@ -47,6 +47,14 @@ public class AuthController {
         return ResponseEntity.ok(ApiResponse.ok("Código de recuperación enviado a tu correo", null));
     }
 
+    @PostMapping("/verify-code")
+    public ResponseEntity<ApiResponse<Void>> verificarCodigo(@RequestBody Map<String, String> request) {
+        String email = request.get("email");
+        String codigo = request.get("codigo");
+        usuarioService.verificarCodigoRecuperacion(email, codigo);
+        return ResponseEntity.ok(ApiResponse.ok("Código verificado correctamente", null));
+    }
+
     @PostMapping("/reset-password")
     public ResponseEntity<ApiResponse<Void>> restablecerPassword(@RequestBody Map<String, String> request) {
         String email = request.get("email");
