@@ -1,15 +1,17 @@
 package com.fitpass.service;
 
-import com.fitpass.dto.CheckInRequest;
 import com.fitpass.entity.Gimnasio;
 import com.fitpass.entity.Membresia;
 import com.fitpass.entity.Pase;
 import com.fitpass.entity.Usuario;
+import com.fitpass.exception.BusinessRuleException;
+import com.fitpass.exception.ResourceNotFoundException;
 import com.fitpass.repository.GimnasioRepository;
 import com.fitpass.repository.MembresiaRepository;
 import com.fitpass.repository.PaseRepository;
 import com.fitpass.repository.UsuarioRepository;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -39,36 +41,39 @@ public class PaseService {
         this.membresiaRepository = membresiaRepository;
     }
 
-    public Pase registrarCheckIn(CheckInRequest request) {
-        Usuario usuario = usuarioRepository.findById(request.getUsuarioId())
-                .orElseThrow(() -> new RuntimeException("Usuario no encontrado con ID: " + request.getUsuarioId()));
+    @Transactional
+    public Pase registrarCheckIn(Long usuarioId, Long gimnasioId) {
+        Usuario usuario = usuarioRepository.findById(usuarioId)
+                .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado con ID: " + usuarioId));
 
-        Gimnasio gimnasio = gimnasioRepository.findById(request.getGimnasioId())
-                .orElseThrow(() -> new RuntimeException("Gimnasio no encontrado con ID: " + request.getGimnasioId()));
+        Gimnasio gimnasio = gimnasioRepository.findById(gimnasioId)
+                .orElseThrow(() -> new ResourceNotFoundException("Gimnasio no encontrado con ID: " + gimnasioId));
 
         if (!Boolean.TRUE.equals(gimnasio.getEsActivo())) {
-            throw new RuntimeException("El gimnasio seleccionado no está activo actualmente.");
+            throw new BusinessRuleException("El gimnasio seleccionado no está activo actualmente.");
         }
 
-        Optional<Pase> paseAbierto = paseRepository.findFirstByUsuarioIdAndFechaCheckOutIsNullOrderByFechaCheckInDesc(usuario.getId());
-        if (paseAbierto.isPresent()) {
-            throw new RuntimeException("Acceso denegado: El usuario ya se encuentra dentro del gimnasio. Debe marcar su SALIDA antes de registrar otro ingreso.");
+        List<Pase> abiertos = paseRepository.findAbiertosByUsuarioIdForUpdate(usuarioId);
+        if (!abiertos.isEmpty()) {
+            throw new BusinessRuleException("Acceso denegado: El usuario ya se encuentra dentro del gimnasio. Debe marcar su SALIDA antes de registrar otro ingreso.");
         }
 
         Optional<Membresia> membresiaOpt = membresiaRepository
                 .findFirstByUsuarioIdAndActivaTrueAndFechaFinGreaterThanEqualOrderByIdDesc(usuario.getId(), LocalDate.now());
 
         if (membresiaOpt.isEmpty()) {
-            throw new RuntimeException("Acceso denegado: El usuario no cuenta con una membresía o pase activo vigente.");
+            throw new BusinessRuleException("Acceso denegado: El usuario no cuenta con una membresía o pase activo vigente.");
         }
 
         Pase nuevoPase = new Pase(usuario, gimnasio, membresiaOpt.get());
         return paseRepository.save(nuevoPase);
     }
 
+    @Transactional
     public Pase registrarCheckOut(Long usuarioId) {
-        Pase paseActivo = paseRepository.findFirstByUsuarioIdAndFechaCheckOutIsNullOrderByFechaCheckInDesc(usuarioId)
-                .orElseThrow(() -> new RuntimeException("No se encontró una visita activa para este usuario. Es necesario haber registrado un Check-In previamente."));
+        List<Pase> abiertos = paseRepository.findAbiertosByUsuarioIdForUpdate(usuarioId);
+        Pase paseActivo = abiertos.stream().findFirst()
+                .orElseThrow(() -> new BusinessRuleException("No se encontró una visita activa para este usuario. Es necesario haber registrado un Check-In previamente."));
 
         paseActivo.setFechaCheckOut(LocalDateTime.now());
         paseActivo.setEstado("FINALIZADO");
@@ -115,16 +120,17 @@ public class PaseService {
         return estado;
     }
 
+    @Transactional
     public Pase procesarEscaneoQr(String codigoQr, Long gimnasioId) {
         if (codigoQr == null || codigoQr.isBlank()) {
-            throw new RuntimeException("Código QR vacío o inválido.");
+            throw new BusinessRuleException("Código QR vacío o inválido.");
         }
 
         String limpio = codigoQr.trim();
         String[] partes = limpio.split("-");
         // Formato esperado: FITPASS-ENTRADA-{usuarioId}-{id} o FITPASS-SALIDA-{usuarioId}-{paseId}
         if (partes.length != 4 || !"FITPASS".equals(partes[0])) {
-            throw new RuntimeException("Formato de código QR no reconocido por FitPass.");
+            throw new BusinessRuleException("Formato de código QR no reconocido por FitPass.");
         }
 
         String tipo = partes[1];
@@ -134,40 +140,38 @@ public class PaseService {
             usuarioId = Long.parseLong(partes[2]);
             referenciaId = Long.parseLong(partes[3]);
         } catch (NumberFormatException e) {
-            throw new RuntimeException("Datos corruptos en el código QR.");
+            throw new BusinessRuleException("Datos corruptos en el código QR.");
         }
 
         if ("ENTRADA".equalsIgnoreCase(tipo)) {
-            Optional<Pase> yaDentro = paseRepository
-                    .findFirstByUsuarioIdAndFechaCheckOutIsNullOrderByFechaCheckInDesc(usuarioId);
-            if (yaDentro.isPresent()) {
-                throw new RuntimeException("Este QR de entrada ya fue escaneado. El socio ya está dentro del gimnasio.");
+            List<Pase> yaDentro = paseRepository.findAbiertosByUsuarioIdForUpdate(usuarioId);
+            if (!yaDentro.isEmpty()) {
+                throw new BusinessRuleException("Este QR de entrada ya fue escaneado. El socio ya está dentro del gimnasio.");
             }
-            CheckInRequest req = new CheckInRequest();
-            req.setUsuarioId(usuarioId);
-            req.setGimnasioId(gimnasioId != null ? gimnasioId : 1L);
-            return registrarCheckIn(req);
+            return registrarCheckIn(usuarioId, gimnasioId != null ? gimnasioId : 1L);
         }
 
         if ("SALIDA".equalsIgnoreCase(tipo)) {
-            Pase paseActivo = paseRepository
-                    .findFirstByUsuarioIdAndFechaCheckOutIsNullOrderByFechaCheckInDesc(usuarioId)
-                    .orElseThrow(() -> new RuntimeException("Este QR de salida ya fue utilizado o no existe una entrada activa."));
+            List<Pase> abiertos = paseRepository.findAbiertosByUsuarioIdForUpdate(usuarioId);
+            Pase paseActivo = abiertos.stream().findFirst()
+                    .orElseThrow(() -> new BusinessRuleException("Este QR de salida ya fue utilizado o no existe una entrada activa."));
 
             if (!paseActivo.getId().equals(referenciaId)) {
-                throw new RuntimeException("Código QR de salida expirado o no corresponde a la sesión actual.");
+                throw new BusinessRuleException("Código QR de salida expirado o no corresponde a la sesión actual.");
             }
 
             long minutos = Duration.between(paseActivo.getFechaCheckIn(), LocalDateTime.now()).toMinutes();
             if (minutos < MINUTOS_MINIMOS_ESTANCIA) {
                 long faltan = MINUTOS_MINIMOS_ESTANCIA - minutos;
-                throw new RuntimeException("Aún no se cumplen las 2 horas de estancia. Faltan " + faltan + " minutos para poder salir.");
+                throw new BusinessRuleException("Aún no se cumplen las 2 horas de estancia. Faltan " + faltan + " minutos para poder salir.");
             }
 
-            return registrarCheckOut(usuarioId);
+            paseActivo.setFechaCheckOut(LocalDateTime.now());
+            paseActivo.setEstado("FINALIZADO");
+            return paseRepository.save(paseActivo);
         }
 
-        throw new RuntimeException("Tipo de pase QR inválido: " + tipo);
+        throw new BusinessRuleException("Tipo de pase QR inválido: " + tipo);
     }
 
     public List<Pase> obtenerHistorialUsuario(Long usuarioId) {

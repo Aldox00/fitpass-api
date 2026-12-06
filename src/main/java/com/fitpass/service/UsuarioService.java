@@ -5,8 +5,14 @@ import com.fitpass.dto.LoginRequest;
 import com.fitpass.dto.RegisterRequest;
 import com.fitpass.dto.UsuarioResponse;
 import com.fitpass.entity.Usuario;
+import com.fitpass.exception.BusinessRuleException;
+import com.fitpass.exception.ResourceNotFoundException;
 import com.fitpass.repository.UsuarioRepository;
 import com.fitpass.security.JwtService;
+import com.google.api.client.googleapis.auth.oauth2.GoogleIdToken;
+import com.google.api.client.googleapis.auth.oauth2.GoogleIdTokenVerifier;
+import com.google.api.client.http.javanet.NetHttpTransport;
+import com.google.api.client.json.gson.GsonFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -15,11 +21,14 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
 import java.time.Duration;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Random;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
@@ -31,6 +40,8 @@ public class UsuarioService {
     private final JwtService jwtService;
     private final ObjectMapper objectMapper;
     private final HttpClient httpClient;
+    private final SecureRandom secureRandom;
+    private final GoogleIdTokenVerifier googleIdTokenVerifier;
 
     @Value("${BREVO_API_KEY:}")
     private String brevoApiKey;
@@ -56,22 +67,31 @@ public class UsuarioService {
             UsuarioRepository usuarioRepository,
             PasswordEncoder passwordEncoder,
             JwtService jwtService,
-            ObjectMapper objectMapper
+            ObjectMapper objectMapper,
+            @Value("${GOOGLE_CLIENT_ID:}") String googleClientId
     ) {
         this.usuarioRepository = usuarioRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.objectMapper = objectMapper;
+        this.secureRandom = new SecureRandom();
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
+        if (googleClientId == null || googleClientId.isBlank()) {
+            this.googleIdTokenVerifier = null;
+        } else {
+            this.googleIdTokenVerifier = new GoogleIdTokenVerifier.Builder(new NetHttpTransport(), GsonFactory.getDefaultInstance())
+                    .setAudience(Collections.singletonList(googleClientId.trim()))
+                    .build();
+        }
     }
 
     public UsuarioResponse registrar(RegisterRequest request) {
         String emailLimpio = request.getEmail() != null ? request.getEmail().trim().toLowerCase() : "";
 
         if (usuarioRepository.existsByEmailIgnoreCase(emailLimpio)) {
-            throw new IllegalArgumentException("El correo ya está registrado en FitPass");
+            throw new BusinessRuleException("El correo ya está registrado en FitPass");
         }
 
         Usuario usuario = new Usuario();
@@ -89,22 +109,45 @@ public class UsuarioService {
         String emailLimpio = request.getEmail() != null ? request.getEmail().trim().toLowerCase() : "";
 
         Usuario usuario = usuarioRepository.findByEmailIgnoreCase(emailLimpio)
-                .orElseThrow(() -> new IllegalArgumentException("Credenciales inválidas"));
+                .orElseThrow(() -> new BusinessRuleException("Credenciales inválidas"));
 
         if (!passwordEncoder.matches(request.getPassword(), usuario.getPassword())) {
-            throw new IllegalArgumentException("Credenciales inválidas");
+            throw new BusinessRuleException("Credenciales inválidas");
         }
 
         return mapToResponseConToken(usuario);
     }
 
     public UsuarioResponse loginORegistrarGoogle(String idToken) {
-        String emailGoogle = (idToken != null && idToken.contains("@"))
-                ? idToken.trim().toLowerCase()
-                : "usuario.google@fitpass.com";
+        if (idToken == null || idToken.isBlank()) {
+            throw new BusinessRuleException("El idToken de Google es obligatorio");
+        }
+        if (googleIdTokenVerifier == null) {
+            throw new IllegalStateException("Falta configurar la variable de entorno GOOGLE_CLIENT_ID");
+        }
 
-        String nombreGenerado = emailGoogle.split("@")[0];
-        String nombreGoogle = nombreGenerado.substring(0, 1).toUpperCase() + nombreGenerado.substring(1);
+        final GoogleIdToken googleIdToken;
+        try {
+            googleIdToken = googleIdTokenVerifier.verify(idToken.trim());
+        } catch (GeneralSecurityException | java.io.IOException e) {
+            throw new BusinessRuleException("No se pudo validar el token de Google");
+        }
+
+        if (googleIdToken == null) {
+            throw new BusinessRuleException("Token de Google inválido");
+        }
+
+        GoogleIdToken.Payload payload = googleIdToken.getPayload();
+        Boolean emailVerified = payload.getEmailVerified();
+        String email = payload.getEmail();
+        if (emailVerified == null || !emailVerified || email == null || email.isBlank()) {
+            throw new BusinessRuleException("La cuenta de Google no tiene un correo verificado");
+        }
+
+        String emailGoogle = email.trim().toLowerCase();
+        String nombreGoogle = payload.get("name") instanceof String n && !n.isBlank()
+                ? n.trim()
+                : generarNombreDesdeEmail(emailGoogle);
 
         Optional<Usuario> usuarioOpt = usuarioRepository.findByEmailIgnoreCase(emailGoogle);
         Usuario usuario;
@@ -115,7 +158,8 @@ public class UsuarioService {
             usuario = new Usuario();
             usuario.setNombre(nombreGoogle);
             usuario.setEmail(emailGoogle);
-            usuario.setPassword(passwordEncoder.encode("GOOGLE_AUTH_SECURE_TOKEN"));
+            // Contraseña aleatoria no utilizable para login por password; la cuenta se autentica via Google.
+            usuario.setPassword(passwordEncoder.encode(UUID.randomUUID().toString() + UUID.randomUUID()));
             usuario.setRol("SOCIO");
             usuario = usuarioRepository.save(usuario);
         }
@@ -123,17 +167,25 @@ public class UsuarioService {
         return mapToResponseConToken(usuario);
     }
 
+    private String generarNombreDesdeEmail(String email) {
+        String base = email.split("@")[0];
+        if (base.isBlank()) {
+            return "Usuario";
+        }
+        return base.substring(0, 1).toUpperCase() + base.substring(1);
+    }
+
     public void enviarCodigoRecuperacion(String email) {
         String emailLimpio = email != null ? email.trim().toLowerCase() : "";
 
         Usuario usuario = usuarioRepository.findByEmailIgnoreCase(emailLimpio)
-                .orElseThrow(() -> new IllegalArgumentException("El correo no está registrado en FitPass"));
+                .orElseThrow(() -> new ResourceNotFoundException("El correo no está registrado en FitPass"));
 
         if (brevoApiKey == null || brevoApiKey.isBlank()) {
             throw new IllegalStateException("Falta configurar la variable de entorno BREVO_API_KEY");
         }
 
-        String codigo = String.format("%06d", new Random().nextInt(999999));
+        String codigo = String.format("%06d", secureRandom.nextInt(1_000_000));
         long expiraEn15Min = System.currentTimeMillis() + (15 * 60 * 1000L);
         codigosRecuperacion.put(emailLimpio, new CodigoOtpInfo(codigo, expiraEn15Min));
 
@@ -198,12 +250,15 @@ public class UsuarioService {
 
             if (response.statusCode() < 200 || response.statusCode() >= 300) {
                 codigosRecuperacion.remove(emailLimpio);
-                throw new RuntimeException("Brevo rechazó el envío (" + response.statusCode() + "): " + response.body());
+                throw new IllegalStateException("No se pudo enviar el correo de recuperación en este momento");
             }
 
+        } catch (IllegalArgumentException | IllegalStateException | ResourceNotFoundException | BusinessRuleException e) {
+            codigosRecuperacion.remove(emailLimpio);
+            throw e;
         } catch (Exception e) {
             codigosRecuperacion.remove(emailLimpio);
-            throw new RuntimeException("Error al enviar el correo de recuperación: " + e.getMessage(), e);
+            throw new IllegalStateException("Error al enviar el correo de recuperación");
         }
     }
 
@@ -214,21 +269,21 @@ public class UsuarioService {
         CodigoOtpInfo info = codigosRecuperacion.get(emailLimpio);
 
         if (info == null) {
-            throw new IllegalArgumentException("No hay una solicitud de recuperación activa para este correo");
+            throw new BusinessRuleException("No hay una solicitud de recuperación activa para este correo");
         }
 
         if (System.currentTimeMillis() > info.expiraEnMillis) {
             codigosRecuperacion.remove(emailLimpio);
-            throw new IllegalArgumentException("El código de verificación ha expirado. Solicita uno nuevo");
+            throw new BusinessRuleException("El código de verificación ha expirado. Solicita uno nuevo");
         }
 
         if (!info.codigo.equals(codigoLimpio)) {
             info.intentosFallidos++;
             if (info.intentosFallidos >= 5) {
                 codigosRecuperacion.remove(emailLimpio);
-                throw new IllegalArgumentException("Demasiados intentos fallidos. Solicita un código nuevo");
+                throw new BusinessRuleException("Demasiados intentos fallidos. Solicita un código nuevo");
             }
-            throw new IllegalArgumentException("Código de verificación incorrecto");
+            throw new BusinessRuleException("Código de verificación incorrecto");
         }
     }
 
@@ -238,29 +293,29 @@ public class UsuarioService {
         CodigoOtpInfo info = codigosRecuperacion.get(emailLimpio);
 
         if (info == null) {
-            throw new IllegalArgumentException("No hay una solicitud de recuperación activa para este correo");
+            throw new BusinessRuleException("No hay una solicitud de recuperación activa para este correo");
         }
 
         if (System.currentTimeMillis() > info.expiraEnMillis) {
             codigosRecuperacion.remove(emailLimpio);
-            throw new IllegalArgumentException("El código de verificación ha expirado. Solicita uno nuevo");
+            throw new BusinessRuleException("El código de verificación ha expirado. Solicita uno nuevo");
         }
 
         if (!info.codigo.equals(codigoLimpio)) {
             info.intentosFallidos++;
             if (info.intentosFallidos >= 5) {
                 codigosRecuperacion.remove(emailLimpio);
-                throw new IllegalArgumentException("Demasiados intentos fallidos. Solicita un código nuevo");
+                throw new BusinessRuleException("Demasiados intentos fallidos. Solicita un código nuevo");
             }
-            throw new IllegalArgumentException("Código de verificación incorrecto");
+            throw new BusinessRuleException("Código de verificación incorrecto");
         }
 
         if (nuevaPassword == null || nuevaPassword.trim().length() < 6) {
-            throw new IllegalArgumentException("La nueva contraseña debe tener al menos 6 caracteres");
+            throw new BusinessRuleException("La nueva contraseña debe tener al menos 6 caracteres");
         }
 
         Usuario usuario = usuarioRepository.findByEmailIgnoreCase(emailLimpio)
-                .orElseThrow(() -> new RuntimeException("Usuario no encontrado"));
+                .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado"));
 
         usuario.setPassword(passwordEncoder.encode(nuevaPassword.trim()));
         usuarioRepository.save(usuario);
@@ -269,7 +324,7 @@ public class UsuarioService {
     }
 
     public List<UsuarioResponse> obtenerTodos() {
-        return usuarioRepository.findAll()
+        return usuarioRepository.findAll(org.springframework.data.domain.PageRequest.of(0, 200)).getContent()
                 .stream()
                 .map(this::mapToResponse)
                 .collect(Collectors.toList());
@@ -277,21 +332,22 @@ public class UsuarioService {
 
     public UsuarioResponse obtenerPorId(Long id) {
         Usuario usuario = usuarioRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Usuario no encontrado con ID: " + id));
+                .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado con ID: " + id));
         return mapToResponse(usuario);
     }
 
     public List<UsuarioResponse> buscarPorNombreOEmail(String criterio) {
-        return usuarioRepository.findAll().stream()
-                .filter(u -> u.getNombre().toLowerCase().contains(criterio.toLowerCase()) ||
-                        u.getEmail().toLowerCase().contains(criterio.toLowerCase()))
+        String q = criterio == null ? "" : criterio.trim();
+        return usuarioRepository.findByNombreContainingIgnoreCaseOrEmailContainingIgnoreCase(q, q)
+                .stream()
+                .limit(100)
                 .map(this::mapToResponse)
                 .collect(Collectors.toList());
     }
 
     public UsuarioResponse actualizar(Long id, RegisterRequest request) {
         Usuario usuario = usuarioRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("Usuario no encontrado con ID: " + id));
+                .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado con ID: " + id));
 
         usuario.setNombre(request.getNombre());
         if (request.getPassword() != null && !request.getPassword().isBlank()) {
@@ -307,7 +363,7 @@ public class UsuarioService {
 
     public void eliminar(Long id) {
         if (!usuarioRepository.existsById(id)) {
-            throw new RuntimeException("Usuario no encontrado con ID: " + id);
+            throw new ResourceNotFoundException("Usuario no encontrado con ID: " + id);
         }
         usuarioRepository.deleteById(id);
     }

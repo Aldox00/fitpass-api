@@ -34,6 +34,7 @@ public class Membresia {
 
     public Membresia() {}
 
+
     public Membresia(Usuario usuario, String tipoPase, LocalDate fechaInicio, LocalDate fechaFin, Boolean activa) {
         this.usuario = usuario;
         this.tipoPase = tipoPase;

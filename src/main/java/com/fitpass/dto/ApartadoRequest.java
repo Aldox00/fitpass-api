@@ -4,11 +4,6 @@ import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 
 public record ApartadoRequest(
-        @NotNull(message = "El ID del usuario es obligatorio")
-        Long usuarioId,
-
-        String nombreUsuario,
-
         @NotNull(message = "El ID del producto es obligatorio")
         Long productoId,
 
