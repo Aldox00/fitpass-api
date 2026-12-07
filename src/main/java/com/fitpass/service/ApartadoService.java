@@ -30,6 +30,14 @@ public class ApartadoService {
     }
 
     @Transactional(readOnly = true)
+    public List<ApartadoResponse> listarTodosPendientes() {
+        return apartadoRepository.findByEstadoOrderByCreadoEnDesc("PENDIENTE")
+                .stream()
+                .map(ApartadoMapper::toResponse)
+                .collect(Collectors.toList());
+    }
+
+    @Transactional(readOnly = true)
     public List<ApartadoResponse> listarPendientes(Long usuarioId) {
         return apartadoRepository.findByUsuarioIdAndEstadoOrderByCreadoEnDesc(usuarioId, "PENDIENTE")
                 .stream()

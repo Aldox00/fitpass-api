@@ -12,6 +12,8 @@ import java.util.Optional;
 
 public interface ApartadoRepository extends JpaRepository<Apartado, Long> {
 
+    List<Apartado> findByEstadoOrderByCreadoEnDesc(String estado);
+
     List<Apartado> findByUsuarioIdAndEstadoOrderByCreadoEnDesc(Long usuarioId, String estado);
 
     boolean existsByProductoIdAndEstado(Long productoId, String estado);

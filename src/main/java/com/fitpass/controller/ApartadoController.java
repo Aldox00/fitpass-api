@@ -29,12 +29,18 @@ public class ApartadoController {
     }
 
     @GetMapping
-    @Operation(summary = "Listar apartados pendientes", description = "Lista los apartados pendientes del usuario autenticado (o de un socio si es ADMIN).")
+    @Operation(summary = "Listar apartados pendientes", description = "Lista los apartados pendientes del usuario autenticado, de un socio si es ADMIN, o de todos los socios pendientes si es ADMIN sin usuarioId.")
     public ResponseEntity<ApiResponse<List<ApartadoResponse>>> listarPendientes(@RequestParam(required = false) Long usuarioId) {
         Usuario autenticado = SecurityUtils.obtenerUsuarioAutenticado();
         if (autenticado == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(new ApiResponse<>(false, "No autenticado", null));
         }
+
+        if (SecurityUtils.esAdmin(autenticado) && usuarioId == null) {
+            List<ApartadoResponse> todos = apartadoService.listarTodosPendientes();
+            return ResponseEntity.ok(new ApiResponse<>(true, "Apartados pendientes recuperados correctamente", todos));
+        }
+
         Long targetUserId = SecurityUtils.resolverUsuarioObjetivo(autenticado, usuarioId);
         if (targetUserId == null) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).body(new ApiResponse<>(false, "No tienes permisos para consultar apartados de otro usuario", null));
