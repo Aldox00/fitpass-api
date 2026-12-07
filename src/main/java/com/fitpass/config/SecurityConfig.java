@@ -26,7 +26,7 @@ public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
 
-    @Value("${app.cors.allowed-origins:http://localhost:3000,http://localhost:5173,http://localhost:8080,http://10.0.2.2:8080}")
+    @Value("${app.cors.allowed-origins:http://localhost:3000,http://localhost:5173,http://localhost:8080,http://10.0.2.2:8080,null}")
     private String allowedOrigins;
 
     public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter) {
@@ -54,21 +54,22 @@ public class SecurityConfig {
                         })
                 )
                 .authorizeHttpRequests(auth -> {
+                    auth.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll();
                     auth.requestMatchers("/api/auth/**").permitAll();
                     auth.requestMatchers("/swagger-ui/**", "/v3/api-docs/**", "/swagger-ui.html").permitAll();
                     auth
-                        .requestMatchers(HttpMethod.PUT, "/api/v1/usuarios/hacer-admin").hasRole("ADMIN")
-                        .requestMatchers(HttpMethod.POST, "/api/v1/gimnasios").hasRole("ADMIN")
-                        .requestMatchers(HttpMethod.POST, "/api/v1/productos/**").hasRole("ADMIN")
-                        .requestMatchers(HttpMethod.PUT, "/api/v1/productos/**").hasRole("ADMIN")
-                        .requestMatchers(HttpMethod.DELETE, "/api/v1/productos/**").hasRole("ADMIN")
-                        .requestMatchers(HttpMethod.PUT, "/api/v1/apartados/cobrar-socio/**").hasRole("ADMIN")
-                        .requestMatchers(HttpMethod.PUT, "/api/v1/membresias/confirmar-pago/**").hasRole("ADMIN")
-                        .requestMatchers(HttpMethod.PUT, "/api/v1/membresias/confirmar-pago-usuario/**").hasRole("ADMIN")
-                        .requestMatchers(HttpMethod.PUT, "/api/v1/membresias/confirmar-pago-por-correo").hasRole("ADMIN")
-                        .requestMatchers(HttpMethod.POST, "/api/v1/pases/escanear", "/api/v1/pases/checkin", "/api/v1/pases/checkout/**").hasRole("ADMIN")
-                        .requestMatchers(HttpMethod.GET, "/api/v1/pases/gimnasio/*/reporte-hoy").hasRole("ADMIN")
-                        .anyRequest().authenticated();
+                            .requestMatchers(HttpMethod.PUT, "/api/v1/usuarios/hacer-admin").hasRole("ADMIN")
+                            .requestMatchers(HttpMethod.POST, "/api/v1/gimnasios").hasRole("ADMIN")
+                            .requestMatchers(HttpMethod.POST, "/api/v1/productos/**").hasRole("ADMIN")
+                            .requestMatchers(HttpMethod.PUT, "/api/v1/productos/**").hasRole("ADMIN")
+                            .requestMatchers(HttpMethod.DELETE, "/api/v1/productos/**").hasRole("ADMIN")
+                            .requestMatchers(HttpMethod.PUT, "/api/v1/apartados/cobrar-socio/**").hasRole("ADMIN")
+                            .requestMatchers(HttpMethod.PUT, "/api/v1/membresias/confirmar-pago/**").hasRole("ADMIN")
+                            .requestMatchers(HttpMethod.PUT, "/api/v1/membresias/confirmar-pago-usuario/**").hasRole("ADMIN")
+                            .requestMatchers(HttpMethod.PUT, "/api/v1/membresias/confirmar-pago-por-correo").hasRole("ADMIN")
+                            .requestMatchers(HttpMethod.POST, "/api/v1/pases/escanear", "/api/v1/pases/checkin", "/api/v1/pases/checkout/**").hasRole("ADMIN")
+                            .requestMatchers(HttpMethod.GET, "/api/v1/pases/gimnasio/*/reporte-hoy").hasRole("ADMIN")
+                            .anyRequest().authenticated();
                 })
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
 
