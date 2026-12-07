@@ -12,11 +12,9 @@ import java.util.Optional;
 
 public interface ApartadoRepository extends JpaRepository<Apartado, Long> {
 
-    List<Apartado> findByEstadoOrderByCreadoEnDesc(String estado);
-
     List<Apartado> findByUsuarioIdAndEstadoOrderByCreadoEnDesc(Long usuarioId, String estado);
 
-    Optional<Apartado> findByUsuarioIdAndProductoIdAndEstado(Long usuarioId, Long productoId, String estado);
+    boolean existsByProductoIdAndEstado(Long productoId, String estado);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT a FROM Apartado a WHERE a.usuarioId = :usuarioId AND a.estado = :estado ORDER BY a.creadoEn DESC")

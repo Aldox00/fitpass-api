@@ -4,8 +4,6 @@ import com.fitpass.security.JwtAuthenticationFilter;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.core.env.Environment;
-import org.springframework.core.env.Profiles;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -27,20 +25,16 @@ import java.util.stream.Collectors;
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
-    private final Environment environment;
 
     @Value("${app.cors.allowed-origins:http://localhost:3000,http://localhost:5173,http://localhost:8080,http://10.0.2.2:8080}")
     private String allowedOrigins;
 
-    public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter, Environment environment) {
+    public SecurityConfig(JwtAuthenticationFilter jwtAuthenticationFilter) {
         this.jwtAuthenticationFilter = jwtAuthenticationFilter;
-        this.environment = environment;
     }
 
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
-        boolean swaggerEnabled = environment.acceptsProfiles(Profiles.of("local", "dev"));
-
         http
                 .csrf(AbstractHttpConfigurer::disable)
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
@@ -49,21 +43,19 @@ public class SecurityConfig {
                         .authenticationEntryPoint((req, res, e) -> {
                             res.setStatus(HttpStatus.UNAUTHORIZED.value());
                             res.setContentType("application/json");
-                            res.getWriter().write("{\"success\":false,\"message\":\"Token JWT faltante o inválido\"}");
+                            res.setCharacterEncoding("UTF-8");
+                            res.getWriter().write("{\"exito\":false,\"mensaje\":\"Token JWT faltante o inválido\"}");
                         })
                         .accessDeniedHandler((req, res, e) -> {
                             res.setStatus(HttpStatus.FORBIDDEN.value());
                             res.setContentType("application/json");
-                            res.getWriter().write("{\"success\":false,\"message\":\"No tienes permisos para este recurso\"}");
+                            res.setCharacterEncoding("UTF-8");
+                            res.getWriter().write("{\"exito\":false,\"mensaje\":\"No tienes permisos para este recurso\"}");
                         })
                 )
                 .authorizeHttpRequests(auth -> {
                     auth.requestMatchers("/api/auth/**").permitAll();
-                    if (swaggerEnabled) {
-                        auth.requestMatchers("/swagger-ui/**", "/v3/api-docs/**", "/swagger-ui.html").permitAll();
-                    } else {
-                        auth.requestMatchers("/swagger-ui/**", "/v3/api-docs/**", "/swagger-ui.html").denyAll();
-                    }
+                    auth.requestMatchers("/swagger-ui/**", "/v3/api-docs/**", "/swagger-ui.html").permitAll();
                     auth
                         .requestMatchers(HttpMethod.PUT, "/api/v1/usuarios/hacer-admin").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.POST, "/api/v1/gimnasios").hasRole("ADMIN")

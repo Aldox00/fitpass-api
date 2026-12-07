@@ -43,16 +43,6 @@ public class Membresia {
         this.activa = activa;
     }
 
-    public Membresia(Usuario usuario, String tipoPase, LocalDate fechaInicio, LocalDate fechaFin, Boolean activa, Double precio, String estadoPago) {
-        this.usuario = usuario;
-        this.tipoPase = tipoPase;
-        this.fechaInicio = fechaInicio;
-        this.fechaFin = fechaFin;
-        this.activa = activa;
-        this.precio = precio;
-        this.estadoPago = estadoPago;
-    }
-
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
 
@@ -69,7 +59,6 @@ public class Membresia {
     public void setFechaFin(LocalDate fechaFin) { this.fechaFin = fechaFin; }
 
     public Boolean getActiva() { return activa; }
-    public Boolean isActiva() { return activa; } // Soporta tanto getActiva() como isActiva()
     public void setActiva(Boolean activa) { this.activa = activa; }
 
     public Double getPrecio() { return precio; }

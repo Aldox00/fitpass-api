@@ -25,14 +25,6 @@ public class Usuario {
 
     public Usuario() {}
 
-    public Usuario(Long id, String nombre, String email, String password, String rol) {
-        this.id = id;
-        this.nombre = nombre;
-        this.email = email;
-        this.password = password;
-        this.rol = rol;
-    }
-
     public Long getId() { return id; }
     public void setId(Long id) { this.id = id; }
 

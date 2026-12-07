@@ -45,12 +45,6 @@ public class Gimnasio {
 
     public Gimnasio() {}
 
-    public Gimnasio(String nombre, String direccion, String ciudad) {
-        this.nombre = nombre;
-        this.direccion = direccion;
-        this.ciudad = ciudad;
-    }
-
     public Gimnasio(String nombre, String direccion, String ciudad, Double latitud, Double longitud) {
         this.nombre = nombre;
         this.direccion = direccion;

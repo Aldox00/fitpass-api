@@ -16,7 +16,6 @@ import java.util.Optional;
 public interface PaseRepository extends JpaRepository<Pase, Long> {
 
     List<Pase> findByUsuarioIdOrderByFechaCheckInDesc(Long usuarioId);
-    List<Pase> findByGimnasioIdOrderByFechaCheckInDesc(Long gimnasioId);
     List<Pase> findByGimnasioIdAndFechaCheckInBetween(Long gimnasioId, LocalDateTime inicio, LocalDateTime fin);
 
     Optional<Pase> findFirstByUsuarioIdAndFechaCheckOutIsNullOrderByFechaCheckInDesc(Long usuarioId);

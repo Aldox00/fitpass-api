@@ -18,20 +18,6 @@ jobs:
     name: Build, Test & Package (Java 17)
     runs-on: ubuntu-latest
 
-    services:
-      mysql-test:
-        image: mysql:8.0
-        env:
-          MYSQL_ALLOW_EMPTY_PASSWORD: 'yes'
-          MYSQL_DATABASE: fitpass_test
-        ports:
-          - 3306:3306
-        options: >-
-          --health-cmd="mysqladmin ping -h localhost -uroot"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=5
-
     steps:
       - name: 1. Checkout del código fuente
         uses: actions/checkout@v4
@@ -47,15 +33,9 @@ jobs:
         run: mvn validate compile -B
 
       - name: 4. Ejecución de pruebas con Maven
-        env:
-          DB_URL: jdbc:mysql://127.0.0.1:3306/fitpass_test?createDatabaseIfNotExist=true&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC
-          DB_USER: root
-          DB_PASS: ""
-          MAIL_PASSWORD: ${{ secrets.MAIL_PASSWORD }}
-          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
         run: mvn test -B
 
-      - name: 5. Empaquetado de artefacto JAR (Spring Boot + ProGuard)
+      - name: 5. Empaquetado de artefacto JAR
         run: mvn package -DskipTests -B
 
       - name: 6. Publicar artefacto compilado

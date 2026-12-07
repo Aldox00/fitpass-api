@@ -144,11 +144,19 @@ public class PaseService {
         }
 
         if ("ENTRADA".equalsIgnoreCase(tipo)) {
+            if (gimnasioId == null) {
+                throw new BusinessRuleException("Debes indicar el gimnasio donde se escanea el QR.");
+            }
+            Optional<Membresia> membresiaVigente = membresiaRepository
+                    .findFirstByUsuarioIdAndActivaTrueAndFechaFinGreaterThanEqualOrderByIdDesc(usuarioId, LocalDate.now());
+            if (membresiaVigente.isEmpty() || !membresiaVigente.get().getId().equals(referenciaId)) {
+                throw new BusinessRuleException("El código QR de entrada no corresponde a una membresía vigente.");
+            }
             List<Pase> yaDentro = paseRepository.findAbiertosByUsuarioIdForUpdate(usuarioId);
             if (!yaDentro.isEmpty()) {
                 throw new BusinessRuleException("Este QR de entrada ya fue escaneado. El socio ya está dentro del gimnasio.");
             }
-            return registrarCheckIn(usuarioId, gimnasioId != null ? gimnasioId : 1L);
+            return registrarCheckIn(usuarioId, gimnasioId);
         }
 
         if ("SALIDA".equalsIgnoreCase(tipo)) {
@@ -176,10 +184,6 @@ public class PaseService {
 
     public List<Pase> obtenerHistorialUsuario(Long usuarioId) {
         return paseRepository.findByUsuarioIdOrderByFechaCheckInDesc(usuarioId);
-    }
-
-    public List<Pase> obtenerHistorialGimnasio(Long gimnasioId) {
-        return paseRepository.findByGimnasioIdOrderByFechaCheckInDesc(gimnasioId);
     }
 
     public Map<String, Object> obtenerReporteDiarioGimnasio(Long gimnasioId) {

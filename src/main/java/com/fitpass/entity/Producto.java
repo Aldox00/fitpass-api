@@ -16,12 +16,6 @@ public class Producto {
 
     public Producto() {}
 
-    public Producto(String nombre, Double precio, Integer stock) {
-        this.nombre = nombre;
-        this.precio = precio;
-        this.stock = stock;
-    }
-
     public Long getId() {
         return id;
     }

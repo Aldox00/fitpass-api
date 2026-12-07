@@ -51,11 +51,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
 
         if (email != null && SecurityContextHolder.getContext().getAuthentication() == null) {
-            Usuario usuario = usuarioRepository.findByEmail(email).orElse(null);
+            Usuario usuario = usuarioRepository.findByEmailIgnoreCase(email).orElse(null);
             if (usuario != null && jwtService.esTokenValido(token, usuario.getEmail())) {
-                String rolLimpio = (usuario.getRol() != null ? usuario.getRol() : "USER")
-                        .replaceFirst("^ROLE_", "")
-                        .toUpperCase();
+                String rolLimpio = SecurityUtils.normalizarRol(usuario.getRol());
 
                 List<SimpleGrantedAuthority> authorities = List.of(
                         new SimpleGrantedAuthority("ROLE_" + rolLimpio)

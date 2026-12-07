@@ -50,10 +50,6 @@ public class JwtService {
         return extraerClaim(token, Claims::getSubject);
     }
 
-    public String extraerRol(String token) {
-        return extraerClaim(token, claims -> claims.get("rol", String.class));
-    }
-
     public boolean esTokenValido(String token, String emailEsperado) {
         try {
             String email = extraerEmail(token);

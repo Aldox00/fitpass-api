@@ -22,16 +22,12 @@ public class RegisterRequest {
         @Size(min = 6, message = "La contraseña debe tener al menos 6 caracteres")
         private String password;
 
-        @Schema(description = "Rol asignado al usuario", example = "USUARIO", allowableValues = {"USUARIO", "ADMIN", "RECEPCION"})
-        private String rol;
-
         public RegisterRequest() {}
 
-        public RegisterRequest(String nombre, String email, String password, String rol) {
+        public RegisterRequest(String nombre, String email, String password) {
                 this.nombre = nombre;
                 this.email = email;
                 this.password = password;
-                this.rol = rol;
         }
 
         public String getNombre() { return nombre; }
@@ -42,7 +38,4 @@ public class RegisterRequest {
 
         public String getPassword() { return password; }
         public void setPassword(String password) { this.password = password; }
-
-        public String getRol() { return rol; }
-        public void setRol(String rol) { this.rol = rol; }
 }

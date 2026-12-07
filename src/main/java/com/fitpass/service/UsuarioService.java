@@ -2,11 +2,16 @@ package com.fitpass.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fitpass.dto.LoginRequest;
+import com.fitpass.dto.PaseResponse;
+import com.fitpass.dto.PerfilResponse;
 import com.fitpass.dto.RegisterRequest;
 import com.fitpass.dto.UsuarioResponse;
+import com.fitpass.entity.Pase;
 import com.fitpass.entity.Usuario;
 import com.fitpass.exception.BusinessRuleException;
 import com.fitpass.exception.ResourceNotFoundException;
+import com.fitpass.mapper.PaseMapper;
+import com.fitpass.mapper.UsuarioMapper;
 import com.fitpass.repository.UsuarioRepository;
 import com.fitpass.security.JwtService;
 import com.google.api.client.googleapis.auth.oauth2.GoogleIdToken;
@@ -16,6 +21,7 @@ import com.google.api.client.json.gson.GsonFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -36,6 +42,7 @@ import java.util.stream.Collectors;
 public class UsuarioService {
 
     private final UsuarioRepository usuarioRepository;
+    private final PaseService paseService;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final ObjectMapper objectMapper;
@@ -65,12 +72,14 @@ public class UsuarioService {
 
     public UsuarioService(
             UsuarioRepository usuarioRepository,
+            PaseService paseService,
             PasswordEncoder passwordEncoder,
             JwtService jwtService,
             ObjectMapper objectMapper,
             @Value("${GOOGLE_CLIENT_ID:}") String googleClientId
     ) {
         this.usuarioRepository = usuarioRepository;
+        this.paseService = paseService;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.objectMapper = objectMapper;
@@ -323,58 +332,34 @@ public class UsuarioService {
         codigosRecuperacion.remove(emailLimpio);
     }
 
-    public List<UsuarioResponse> obtenerTodos() {
-        return usuarioRepository.findAll(org.springframework.data.domain.PageRequest.of(0, 200)).getContent()
-                .stream()
-                .map(this::mapToResponse)
-                .collect(Collectors.toList());
-    }
-
-    public UsuarioResponse obtenerPorId(Long id) {
-        Usuario usuario = usuarioRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado con ID: " + id));
-        return mapToResponse(usuario);
-    }
-
-    public List<UsuarioResponse> buscarPorNombreOEmail(String criterio) {
-        String q = criterio == null ? "" : criterio.trim();
-        return usuarioRepository.findByNombreContainingIgnoreCaseOrEmailContainingIgnoreCase(q, q)
-                .stream()
-                .limit(100)
-                .map(this::mapToResponse)
-                .collect(Collectors.toList());
-    }
-
-    public UsuarioResponse actualizar(Long id, RegisterRequest request) {
+    @Transactional(readOnly = true)
+    public PerfilResponse obtenerPerfil(Long id) {
         Usuario usuario = usuarioRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado con ID: " + id));
 
-        usuario.setNombre(request.getNombre());
-        if (request.getPassword() != null && !request.getPassword().isBlank()) {
-            usuario.setPassword(passwordEncoder.encode(request.getPassword()));
-        }
-        if (request.getRol() != null) {
-            usuario.setRol(request.getRol());
-        }
+        List<Pase> pases = paseService.obtenerHistorialUsuario(id);
+        List<PaseResponse> historial = pases.stream().map(PaseMapper::toResponse).collect(Collectors.toList());
+        String ultimoCheckIn = historial.isEmpty() || historial.get(0).getFechaCheckIn() == null
+                ? "Sin registro"
+                : historial.get(0).getFechaCheckIn().toString();
 
-        Usuario actualizado = usuarioRepository.save(usuario);
-        return mapToResponse(actualizado);
-    }
-
-    public void eliminar(Long id) {
-        if (!usuarioRepository.existsById(id)) {
-            throw new ResourceNotFoundException("Usuario no encontrado con ID: " + id);
-        }
-        usuarioRepository.deleteById(id);
-    }
-
-    private UsuarioResponse mapToResponse(Usuario usuario) {
-        return new UsuarioResponse(
-                usuario.getId(),
-                usuario.getNombre(),
-                usuario.getEmail(),
-                usuario.getRol()
+        return new PerfilResponse(
+                UsuarioMapper.toResponse(usuario),
+                historial.size(),
+                ultimoCheckIn,
+                historial
         );
+    }
+
+    @Transactional
+    public UsuarioResponse promoverAdmin(String email) {
+        String emailLimpio = email == null ? "" : email.trim();
+        Usuario usuario = usuarioRepository.findByEmailIgnoreCase(emailLimpio)
+                .orElseThrow(() -> new ResourceNotFoundException("Usuario no encontrado con ese correo"));
+
+        usuario.setRol("ADMIN");
+        Usuario actualizado = usuarioRepository.save(usuario);
+        return UsuarioMapper.toResponse(actualizado);
     }
 
     private UsuarioResponse mapToResponseConToken(Usuario usuario) {

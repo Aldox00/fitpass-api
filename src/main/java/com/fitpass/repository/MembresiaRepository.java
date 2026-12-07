@@ -19,10 +19,6 @@ public interface MembresiaRepository extends JpaRepository<Membresia, Long> {
 
     List<Membresia> findByUsuarioIdOrderByIdDesc(Long usuarioId);
 
-    Optional<Membresia> findTopByUsuarioIdAndEstadoPagoIgnoreCaseOrderByIdDesc(Long usuarioId, String estadoPago);
-
-    boolean existsByUsuarioIdAndEstadoPagoIgnoreCase(Long usuarioId, String estadoPago);
-
     boolean existsByUsuarioIdAndActivaTrueAndEstadoPagoIgnoreCaseAndFechaFinGreaterThanEqual(Long usuarioId, String estadoPago, LocalDate fecha);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
