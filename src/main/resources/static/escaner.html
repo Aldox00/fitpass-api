@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Escáner Recepción FitPass</title>
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+  <style>
+    body { background: #121212; color: #fff; font-family: sans-serif; text-align: center; padding: 24px; }
+    .marco { width: min(340px, 90vw); height: 260px; margin: 20px auto; border: 3px solid #FF5722; border-radius: 14px; overflow: hidden; background: #000; }
+    video { width: 100%; height: 100%; object-fit: cover; }
+    button { background: #FF5722; color: #fff; border: none; padding: 10px 18px; border-radius: 8px; font-weight: bold; cursor: pointer; margin: 4px; }
+    input { box-sizing: border-box; width: 100%; padding: 10px; border-radius: 8px; }
+    .formulario { max-width: 360px; margin: 20px auto; display: grid; gap: 10px; text-align: left; }
+    button:disabled { opacity: 0.6; cursor: wait; }
+    [hidden] { display: none !important; }
+    #resultado, #loginStatus, #fileNotice { max-width: 440px; margin: 18px auto 0; padding: 14px; border-radius: 10px; font-weight: bold; background: #222; }
+    a { color: #ff8a65; }
+  </style>
+</head>
+<body>
+  <h2>Escáner de Acceso FitPass</h2>
+  <p>Apunta el QR del teléfono a la cámara de la laptop</p>
+
+  <div id="fileNotice" hidden>
+    La sesión segura requiere abrir el escáner desde el servidor FitPass.
+    <a href="https://fitpass-api-production.up.railway.app/escaner.html">Abrir escáner FitPass</a>
+  </div>
+
+  <section id="loginView">
+    <form id="loginForm" class="formulario">
+      <label for="email">Correo del administrador</label>
+      <input id="email" type="email" autocomplete="username" required>
+      <label for="password">Contraseña</label>
+      <input id="password" type="password" autocomplete="current-password" required>
+      <button id="btnLogin" type="submit">Iniciar sesión</button>
+    </form>
+    <div id="loginStatus" role="status" aria-live="polite"></div>
+  </section>
+
+  <section id="scannerView" hidden>
+    <button id="btnLogout" type="button">Cerrar sesión</button>
+    <button id="btnCamara" type="button">Encender cámara</button>
+    <div class="marco">
+      <video id="video" autoplay playsinline muted></video>
+    </div>
+    <canvas id="canvas" style="display:none;"></canvas>
+    <div id="resultado" role="status" aria-live="polite">Presiona "Encender cámara" para iniciar...</div>
+  </section>
+
+  <script>
+    const canvas = document.getElementById("canvas");
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    const video = document.getElementById("video");
+    const resDiv = document.getElementById("resultado");
+    const loginView = document.getElementById("loginView");
+    const scannerView = document.getElementById("scannerView");
+    const loginForm = document.getElementById("loginForm");
+    const loginStatus = document.getElementById("loginStatus");
+    const emailInput = document.getElementById("email");
+    const passwordInput = document.getElementById("password");
+    const btnLogin = document.getElementById("btnLogin");
+    const btnCamara = document.getElementById("btnCamara");
+    const btnLogout = document.getElementById("btnLogout");
+    const fileNotice = document.getElementById("fileNotice");
+    const esHttp = location.protocol === "http:" || location.protocol === "https:";
+
+    let stream = null;
+    let bloqueado = false;
+    let intervalo = null;
+
+    if (!esHttp) {
+      loginView.hidden = true;
+      fileNotice.hidden = false;
+    }
+
+    loginForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (!esHttp) return;
+
+      btnLogin.disabled = true;
+      loginStatus.innerText = "Iniciando sesión...";
+
+      try {
+        const resp = await fetch("/api/auth/scanner/session", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email: emailInput.value.trim(),
+            password: passwordInput.value
+          })
+        });
+        const data = await resp.json().catch(() => null);
+        if (!resp.ok || !data?.exito) {
+          throw new Error(data?.mensaje ?? `No se pudo iniciar sesión (HTTP ${resp.status})`);
+        }
+
+        passwordInput.value = "";
+        loginStatus.innerText = "";
+        loginView.hidden = true;
+        scannerView.hidden = false;
+        resDiv.style.background = "#222";
+        resDiv.innerText = "Sesión autorizada. Presiona \"Encender cámara\" para comenzar.";
+      } catch (error) {
+        loginStatus.innerText = error.message || "Error de conexión con el servidor";
+      } finally {
+        btnLogin.disabled = false;
+      }
+    });
+
+    async function enviarQrAlBackend(codigoQr) {
+      if (bloqueado) return;
+      bloqueado = true;
+      resDiv.style.background = "#333";
+      resDiv.innerText = "Validando código QR...";
+
+      try {
+        const resp = await fetch("/api/v1/pases/escanear", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ codigoQr: codigoQr, gimnasioId: 1 })
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (resp.status === 401 || resp.status === 403) {
+          await cerrarSesion("La sesión expiró o no tiene permisos. Inicia sesión de nuevo.");
+          return;
+        }
+
+        const msg = data.mensaje ?? data.message ?? data.error ?? `Error HTTP ${resp.status}`;
+        const ok = resp.ok && (data.exito ?? data.success ?? true);
+        resDiv.style.background = ok ? "#2E7D32" : "#C62828";
+        resDiv.innerText = msg;
+      } catch (error) {
+        resDiv.style.background = "#C62828";
+        resDiv.innerText = "Error de conexión con FitPass";
+      } finally {
+        setTimeout(() => { bloqueado = false; }, 3500);
+      }
+    }
+
+    async function cerrarSesion(mensaje = "Sesión cerrada.") {
+      detenerCamara();
+      bloqueado = false;
+      scannerView.hidden = true;
+      loginView.hidden = false;
+      passwordInput.value = "";
+      loginStatus.innerText = mensaje;
+
+      try {
+        const resp = await fetch("/api/auth/scanner/session/logout", {
+          method: "POST",
+          credentials: "same-origin"
+        });
+        if (!resp.ok) {
+          throw new Error(`No se pudo cerrar la sesión (HTTP ${resp.status})`);
+        }
+      } catch (error) {
+        loginStatus.innerText = `${mensaje} ${error.message || "Error de conexión al cerrar sesión."}`;
+      }
+    }
+
+    function detenerCamara() {
+      clearInterval(intervalo);
+      intervalo = null;
+      if (stream) {
+        stream.getTracks().forEach((track) => track.stop());
+        stream = null;
+      }
+      video.srcObject = null;
+    }
+
+    function escanearFrame() {
+      if (video.readyState !== video.HAVE_ENOUGH_DATA || bloqueado) return;
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      if (!canvas.width || !canvas.height) return;
+
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const qr = jsQR(img.data, img.width, img.height, { inversionAttempts: "attemptBoth" });
+
+      if (qr && qr.data) {
+        enviarQrAlBackend(qr.data);
+      }
+    }
+
+    async function iniciarCamara() {
+      try {
+        detenerCamara();
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "environment" },
+          audio: false
+        });
+        video.srcObject = stream;
+        resDiv.style.background = "#222";
+        resDiv.innerText = "Cámara activa. Esperando código QR...";
+        intervalo = setInterval(escanearFrame, 250);
+      } catch (error) {
+        resDiv.style.background = "#C62828";
+        resDiv.innerText = `No se pudo abrir la cámara (${error.name}): ${error.message}`;
+      }
+    }
+
+    btnCamara.addEventListener("click", iniciarCamara);
+    btnLogout.addEventListener("click", () => cerrarSesion());
+  </script>
+</body>
+</html>
